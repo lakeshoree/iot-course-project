@@ -1,55 +1,33 @@
-# Prerequisites
-*.d
+# --- Sensitive Credentials ---
+secrets.h
+*.env
 
-# Object files
-*.o
-*.ko
-*.obj
+# --- Build Artifacts & Toolchains ---
+.pio/
+build/
+*.bin
 *.elf
-
-# Linker output
-*.ilk
-*.map
-*.exp
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Libraries
-*.lib
-*.a
-*.la
-*.lo
-
-# Shared objects (inc. Windows DLLs)
-*.dll
-*.so
-*.so.*
-*.dylib
-
-# Executables
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
 *.hex
 
-# Debug files
-*.dSYM/
-*.su
-*.idb
-*.pdb
+# --- IDE & Editor Settings ---
+.vscode/
+*.swp
+*.swo
+*~
 
-# Kernel Module Compile Results
-*.mod*
-*.cmd
-.tmp_versions/
-modules.order
-Module.symvers
-Mkfile.old
-dkms.conf
+# --- OS Artifacts ---
+.DS_Store
+Thumbs.db
 
-# debug information files
-*.dwo
+# --- Python Bytecode & Environments ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+
+# --- Local Data & Logs ---
+device_log.csv
+*.csv
+*.log
+server/*.db
