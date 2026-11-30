@@ -1,0 +1,33 @@
+# --- Sensitive Credentials ---
+secrets.h
+*.env
+
+# --- Build Artifacts & Toolchains ---
+.pio/
+build/
+*.bin
+*.elf
+*.hex
+
+# --- IDE & Editor Settings ---
+.vscode/
+*.swp
+*.swo
+*~
+
+# --- OS Artifacts ---
+.DS_Store
+Thumbs.db
+
+# --- Python Bytecode & Environments ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+
+# --- Local Data & Logs ---
+device_log.csv
+*.csv
+*.log
+server/*.db
