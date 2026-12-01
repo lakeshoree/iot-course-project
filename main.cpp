@@ -18,6 +18,7 @@
  *   - Send "cal 150" with a known 150 g weight on the pad
  */
 
+#include <Arduino.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
