@@ -57,6 +57,7 @@ Why not a phone app? The sensing has to happen at the door and the tray, whether
 | **FSR pad** | One lead to **3V3**, the other to the **D34 (GPIO 34)** row |
 | **Potentiometer** (voltage-divider resistor) | **Middle pin to GND**, one outer pin to the **D34 row**, other outer pin unconnected |
 | **Reed switch** | One wire to **D4 (GPIO 4)**, the other to GND (closed = LOW, open = HIGH, internal pull-up) |
+| **ATECC608A** (secure element, I2C) | 3V3, GND, **SDA to D21**, **SCL to D22** (I2C address 0x60) |
 | **LED** | Built-in LED on GPIO 2 |
 | **BOOT button** | Built-in, GPIO 0 |
 
@@ -121,6 +122,8 @@ Weight in grams is **approximate**. FSRs drift, creep under constant load and re
 | Command | What it does |
 | :--- | :--- |
 | `HELP` | Shows the command list |
+| `PUSH` | Sends a reading to the dashboard right now, without waiting for the next 30 s update |
+| `PUBKEY` | Shows the ATECC608A public key and how many records were signed |
 | `TARE` | Sets the empty level (tray must be empty) |
 | `CAL <grams>` | Calibrates grams using a known weight on the tray |
 | `LIVE` | Switches fast status output on or off |
@@ -182,9 +185,10 @@ A 72-hour unattended run, Nov 28 12:27:52 am to Dec 1 12:27:52 am (PST):
 **Known limits**
 
 * NVS is not encrypted, so someone with physical access to the board could read the saved credentials. Flash encryption was deliberately not enabled.
+* **Signed records:** if the ATECC608A is present and provisioned, each log record is signed with the chip's slot 0 key (ECDSA P-256 over SHA-256). The private key never leaves the chip. The signature is added to the log record as `sig`, and the boot record carries the public key. The code only reads the chip and asks it to sign; it never writes the configuration or locks anything. Without a provisioned chip, records are sent unsigned and the device keeps working.
 * The Adafruit IO key on the board has full access to that account.
 * Anyone who learns the ntfy topic can read or send notifications.
-* Individual records are not signed, and the ATECC608A is not used in this project.
+* Adafruit IO does not check the signatures, so verification is done afterwards on a computer. The public key is posted in the same channel as the data, so confirm it against the board's `PUBKEY` command.
 
 ---
 
@@ -194,7 +198,8 @@ A 72-hour unattended run, Nov 28 12:27:52 am to Dec 1 12:27:52 am (PST):
 | :--- | :--- |
 | `main.cpp` | Main program: sensing, alarm decision, display, calibration and serial commands |
 | `net.h` | Wi-Fi, uploads, offline buffer, phone notification and credential storage |
-| `payload.h` | The record format sent to Adafruit IO |
+| `payload.h` | The record format sent to Adafruit IO, and the text that gets signed |
+| `secure.h` | ATECC608A: reads the chip and signs each log record |
 | `buzzer.h` | Buzzer chirp and alarm pattern |
 | `certs.h` | Public root certificates used to verify Adafruit IO and ntfy |
 | `platformio.ini` | Board, libraries and monitor settings |

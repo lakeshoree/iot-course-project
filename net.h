@@ -16,6 +16,7 @@
 #include <time.h>
 #include "certs.h"
 #include "payload.h"
+#include "secure.h"
 
 static const char *BACKLOG_FILE = "/backlog.bin";
 static const size_t BACKLOG_MAX_BYTES = 200000;      // thousands of records, over a day
@@ -114,8 +115,21 @@ inline bool uploadRecord(Sample s) {
   if (!s.epoch && now && s.bootId == netBootId) s.epoch = now - (millis() - s.upMs) / 1000;
   uint32_t lateS = (s.epoch && now > s.epoch) ? now - s.epoch : 0;
 
-  static char body[700];
-  buildPayload(body, sizeof(body), s, lateS);
+  // The log text is signed by the ATECC608A (if provisioned); boot records carry the public key
+  static char logText[560];
+  buildLogText(logText, sizeof(logText), s, lateS, (s.event == EV_BOOT && eccSigning) ? devicePubKeyHex : nullptr);
+  if (eccSigning) {
+    char sigHex[129];
+    if (signText(logText, sigHex)) {
+      appendSignature(logText, sizeof(logText), sigHex);
+      sigOk++;
+    } else {
+      sigFail++;
+      if (!serialQuiet) Serial.println("[ECC] Signing failed; this record is sent unsigned");
+    }
+  }
+  static char body[1300];
+  buildPayload(body, sizeof(body), s, logText);
 
   WiFiClientSecure client;
   client.setCACert(AIO_ROOT_CA);

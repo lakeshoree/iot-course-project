@@ -21,6 +21,8 @@
  *   PROVISION  - asks for each value in turn, with sensor output paused
  *   CLEAR CREDS - erases all saved credentials
  *   LIVE        - toggles fast status output (useful while tuning or calibrating)
+ *   PUSH        - sends a reading to the dashboard right now
+ *   PUBKEY      - shows the ATECC608A public key and signing counts
  *   HELP        - lists every command
  */
 
@@ -31,6 +33,7 @@
 #include <Preferences.h>
 #include "buzzer.h"
 #include "net.h"
+#include "secure.h"
 
 // ==========================================
 // PIN & DISPLAY CONFIGURATION
@@ -88,6 +91,7 @@ unsigned long lastHeartbeat = 0;
 uint32_t nextSeq = 0;
 bool previousDoor = false, previousKeys = false, previousAlarm = false;
 bool firstSample = true;
+bool pushRequested = false;      // set by the PUSH command
 int lastMv = 0;
 Preferences prefs;
 
@@ -181,6 +185,8 @@ void finishProvision(bool saved) {
 void printHelp() {
   Serial.println("\n=== COMMANDS (capitals or lowercase) ===");
   Serial.println("  HELP           show this list");
+  Serial.println("  PUSH           send a reading to the dashboard right now");
+  Serial.println("  PUBKEY         show the device public key and signing status");
   Serial.println("  TARE           set the empty level (tray must be EMPTY)");
   Serial.println("  CAL <grams>    calibrate grams with a known weight on the tray, e.g. CAL 82");
   Serial.println("  LIVE           switch fast status output on or off");
@@ -206,6 +212,12 @@ void handleLine(String line) {
   String cmd = line;
   cmd.toUpperCase();                      // commands work in any case; values keep theirs
   if (cmd == "HELP" || cmd == "?") printHelp();
+  else if (cmd == "PUSH") pushRequested = true;
+  else if (cmd == "PUBKEY") {
+    if (eccSigning) Serial.printf("[ECC] Public key (P-256, X||Y): %s\n[ECC] Signed ok/failed: %lu/%lu\n",
+                                  devicePubKeyHex, (unsigned long)sigOk, (unsigned long)sigFail);
+    else Serial.println("[ECC] Not signing (chip missing or not provisioned)");
+  }
   else if (cmd == "TARE") tarePad();
   else if (cmd.startsWith("CAL ")) calibrateGrams(line.substring(4).toFloat());
   else if (cmd == "PROVISION") startProvision();
@@ -317,6 +329,7 @@ void setup() {
 
   uint32_t bootCount = prefs.getUInt("boots", 0) + 1;
   prefs.putUInt("boots", bootCount);
+  initSecureElement();                    // read-only: never writes or locks the chip
   startNetworking(bootCount);
 
   if (oledAvailable) {
@@ -430,9 +443,10 @@ void loop() {
   bool alarmStarted = forgotKeysAlert && !previousAlarm;
   bool changed = isDoorOpen != previousDoor || areKeysOnPad != previousKeys ||
                  forgotKeysAlert != previousAlarm;
-  if (firstSample || changed || currentMillis - lastHeartbeat >= heartbeatInterval) {
+  if (firstSample || changed || pushRequested || currentMillis - lastHeartbeat >= heartbeatInterval) {
     Sample sample = {};
-    sample.event = alarmStarted ? EV_ALARM : firstSample ? EV_BOOT : changed ? EV_CHANGE : EV_HEARTBEAT;
+    sample.event = alarmStarted ? EV_ALARM : firstSample ? EV_BOOT : changed ? EV_CHANGE
+                 : pushRequested ? EV_MANUAL : EV_HEARTBEAT;
     sample.seq = nextSeq++;
     sample.upMs = currentMillis;
     sample.epoch = epochNow();
@@ -445,6 +459,8 @@ void loop() {
     queueSample(sample);
     lastHeartbeat = currentMillis;
     firstSample = false;
+    if (pushRequested) Serial.println("[PUSH] Reading queued for the dashboard");
+    pushRequested = false;
   }
   previousDoor = isDoorOpen;
   previousKeys = areKeysOnPad;
