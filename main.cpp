@@ -14,10 +14,17 @@
  *   - payload.h (record format)
  *
  * Calibration:
- *   - Hold BOOT for 2 s (or send "tare") with the pad EMPTY
- *   - Send "cal 150" with a known 150 g weight on the pad
+ *   - Hold BOOT for 2 s (or send TARE) with the pad EMPTY
+ *   - Send CAL 150 with a known 150 g weight on the pad
+ *
+ * Credentials (stored in NVS, entered once over serial, never in the source):
+ *   PROVISION  - asks for each value in turn, with sensor output paused
+ *   CLEAR CREDS - erases all saved credentials
+ *   LIVE        - toggles fast status output (useful while tuning or calibrating)
+ *   HELP        - lists every command
  */
 
+#include <Arduino.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -68,7 +75,12 @@ int stableDoorState = LOW;
 
 // Telemetry output interval
 unsigned long lastTelemetryTime = 0;
-const unsigned long telemetryInterval = 500; // ms
+const unsigned long telemetryInterval = 500; // ms (OLED refresh)
+
+// Serial status lines: on every change and every 5 s, or every 0.5 s after "live"
+const unsigned long statusInterval = 5000; // ms
+unsigned long lastSerialPrint = 0;
+bool liveOutput = false;
 
 // Network records: one every heartbeat, plus one on every state change
 const unsigned long heartbeatInterval = 30000; // ms (Adafruit IO rate limit)
@@ -136,16 +148,110 @@ void calibrateGrams(float knownGrams) {
   Serial.printf("[CAL] Saved: %.2f g per uS\n", gramsPerMicrosiemens);
 }
 
+// ==========================================
+// SERIAL INPUT: COMMANDS AND THE "provision" WIZARD
+// ==========================================
+static const char *PROV_NAME[]   = {"ssid", "pass", "aiouser", "aiokey", "topic"};
+static const char *PROV_PROMPT[] = {"Wi-Fi name (SSID)", "Wi-Fi password ('-' = open network)",
+                                    "Adafruit IO username", "Adafruit IO key", "ntfy topic"};
+static const bool  PROV_SECRET[] = {true, true, true, true, true};     // replaced by * after Enter
+static const int   PROV_COUNT = 5;
+static int provStep = -1;                 // -1 = wizard not running
+static unsigned long provLastInput = 0;
+
+void promptProvision() {
+  Serial.printf("[PROVISION] %s (Enter = keep current):\n", PROV_PROMPT[provStep]);
+}
+
+void startProvision() {
+  serialQuiet = true;                     // stop sensor output while typing
+  provStep = 0;
+  provLastInput = millis();
+  Serial.println("\n[PROVISION] Sensor output paused. Type CANCEL to stop.");
+  promptProvision();
+}
+
+void finishProvision(bool saved) {
+  provStep = -1;
+  serialQuiet = false;                    // sensor output resumes
+  Serial.println(saved ? "[PROVISION] Done. Saved to flash:" : "[PROVISION] Cancelled.");
+  if (saved) showCreds();
+}
+
+void printHelp() {
+  Serial.println("\n=== COMMANDS (capitals or lowercase) ===");
+  Serial.println("  HELP           show this list");
+  Serial.println("  TARE           set the empty level (tray must be EMPTY)");
+  Serial.println("  CAL <grams>    calibrate grams with a known weight on the tray, e.g. CAL 82");
+  Serial.println("  LIVE           switch fast status output on or off");
+  Serial.println("  PROVISION      enter Wi-Fi, Adafruit IO and ntfy credentials");
+  Serial.println("  CLEAR CREDS    erase all saved credentials");
+  Serial.println("  Hold the BOOT button for 2 s: same as TARE");
+  Serial.println("=======================================\n");
+}
+
+void handleLine(String line) {
+  if (provStep >= 0) {
+    String word = line;
+    word.toUpperCase();
+    if (word == "CANCEL") return finishProvision(false);
+    if (line.length() > 0) {
+      bool open = (provStep == 1 && line == "-");       // empty password
+      setCredential(String(PROV_NAME[provStep]) + " " + (open ? "" : line));
+    }
+    if (++provStep >= PROV_COUNT) finishProvision(true);
+    else promptProvision();
+    return;
+  }
+  String cmd = line;
+  cmd.toUpperCase();                      // commands work in any case; values keep theirs
+  if (cmd == "HELP" || cmd == "?") printHelp();
+  else if (cmd == "TARE") tarePad();
+  else if (cmd.startsWith("CAL ")) calibrateGrams(line.substring(4).toFloat());
+  else if (cmd == "PROVISION") startProvision();
+  else if (cmd == "LIVE") {
+    liveOutput = !liveOutput;
+    Serial.println(liveOutput ? "[INFO] Live output ON (every 0.5 s). Type LIVE to slow it down."
+                              : "[INFO] Live output OFF (on change and every 5 s).");
+  }
+  else if (cmd == "CLEAR CREDS") clearCreds();
+  else if (cmd.length()) Serial.println("[INFO] Unknown command. Type HELP for the list.");
+}
+
 void handleCalibrationInput() {
   static String cmd;
+  static char prevTerminator = 0;
+  if (provStep >= 0 && millis() - provLastInput > 120000) finishProvision(false);   // forgot about it
+
   while (Serial.available()) {
     char c = Serial.read();
+    provLastInput = millis();
     if (c == '\n' || c == '\r') {
-      if (cmd == "tare") tarePad();
-      else if (cmd.startsWith("cal ")) calibrateGrams(cmd.substring(4).toFloat());
+      if (prevTerminator && prevTerminator != c) {      // second half of a CR+LF pair
+        prevTerminator = 0;
+        continue;
+      }
+      prevTerminator = c;
+      if (provStep >= 0 && PROV_SECRET[provStep] && cmd.length()) {
+        Serial.print("\r\x1b[2K");                       // erase the line you just typed...
+        for (size_t i = 0; i < cmd.length(); i++) Serial.print('*');   // ...and show stars instead
+      }
+      Serial.println();
+      String line = cmd;
       cmd = "";
-    } else if (cmd.length() < 20) {
+      line.trim();
+      handleLine(line);
+      continue;
+    }
+    prevTerminator = 0;
+    if (c == 8 || c == 127) {                            // backspace
+      if (cmd.length()) {
+        cmd.remove(cmd.length() - 1);
+        Serial.print("\b \b");
+      }
+    } else if (cmd.length() < 150) {
       cmd += c;
+      Serial.print(c);                                   // the board echoes what you type
     }
   }
 
@@ -222,7 +328,7 @@ void setup() {
   }
 
   enableLoopWDT();  // reboot if loop() ever hangs
-  Serial.println("[INFO] Sensor telemetry active.\n");
+  Serial.println("[INFO] Sensor telemetry active. Type HELP for commands.\n");
 }
 
 // ==========================================
@@ -347,10 +453,9 @@ void loop() {
   // Last-resort recovery if the network task ever gets stuck
   if (millis() - netAliveMs > 300000UL) ESP.restart();
 
-  // 5. Periodic Telemetry Output (Terminal & OLED)
-  if (currentMillis - lastTelemetryTime >= telemetryInterval) {
-    lastTelemetryTime = currentMillis;
-
+  // 5. Serial status: on every change and every 5 s (every 0.5 s in "live" mode)
+  if (!serialQuiet && (changed || currentMillis - lastSerialPrint >= (liveOutput ? telemetryInterval : statusInterval))) {
+    lastSerialPrint = currentMillis;
     if (forgotKeysAlert) {
       Serial.printf("[ALARM] Door: OPEN | Tray: PRESENT | ADC: %4d (>= %d) | Buzzer: ACTIVE\n",
                     currentFSR, activeThreshold);
@@ -361,7 +466,11 @@ void loop() {
                     currentFSR,
                     activeThreshold);
     }
+  }
 
+  // 6. OLED refresh
+  if (currentMillis - lastTelemetryTime >= telemetryInterval) {
+    lastTelemetryTime = currentMillis;
     updateOLED(isDoorOpen, areKeysOnPad, forgotKeysAlert, currentFSR, activeThreshold);
   }
 }

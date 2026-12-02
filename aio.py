@@ -1,11 +1,10 @@
-"""Small Adafruit IO REST helper shared by the scripts. Reads secrets.h."""
-import json, re, urllib.request
-from pathlib import Path
+"""Small Adafruit IO REST helper shared by the scripts. Login comes from environment variables."""
+import json, os, sys, urllib.request
 
 GROUP = "uohmk"
-_secrets = dict(re.findall(r'^\s*#define\s+(\w+)\s+"([^"]*)"',
-                           (Path(__file__).parent / "secrets.h").read_text(), re.M))
-USER, KEY = _secrets["AIO_USERNAME"], _secrets["AIO_KEY"]
+USER, KEY = os.environ.get("AIO_USERNAME"), os.environ.get("AIO_KEY")
+if not (USER and KEY):
+    sys.exit('Set your Adafruit IO login first:\n  export AIO_USERNAME="your-username"\n  export AIO_KEY="your-key"')
 BASE = f"https://io.adafruit.com/api/v2/{USER}"
 
 
