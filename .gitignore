@@ -31,3 +31,7 @@ device_log.csv
 *.csv
 *.log
 server/*.db
+
+# local helper scripts (not part of the submitted repo)
+aio.py
+report.py
